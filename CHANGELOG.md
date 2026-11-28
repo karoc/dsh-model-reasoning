@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `pnpm release:check` (also run by `prepublishOnly`) blocks publishing until
 > every item passes. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## [0.3.1] - 2026-11-29
+
+### Fixed
+
+- **The settings page is reachable again when the bundle is not listed on the Plugins page.**
+  dsh-desktop ships this bundle as an installation-owned preinstall (not a profile
+  dependency); dsh 0.2.x's Plugins page lists only installed/official packages, so the
+  bundle's detail page — the only host of `plugins.bundle.config` — never rendered in
+  that deployment. The same component now also registers a `settings.section`
+  (Settings → 思磨力提供方参数), which `ui-settings-general` renders from the slot ledger
+  regardless of the plugin list. Deployments that do list the bundle (npm/profile
+  installs) see both entries; the section can be dropped once the Plugins page lists
+  installation-owned bundles.
+
+### Changed
+
+- `package.json` declares `dsh.bundle.listedByDefault: true` so a plugin manager that
+  honours the flag can list this bundle by default.
+
 ## [0.3.0] - 2026-10-31
 
 ### Changed

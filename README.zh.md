@@ -26,7 +26,10 @@
 ## 它管理什么
 
 配置出现在 **插件页** 本 bundle 的详情页（**插件 → dsh-model-reasoning**，分区
-**「思磨力提供方参数 / Smoothly MR」**）。选择任意提供方路由——`llm-pi-ai` 的 `providers` 字典里的每个条目都可以在这里编辑，
+**「思磨力提供方参数 / Smoothly MR」**）。自 v0.3.1 起同一页面也注册为**设置分区**
+（**设置 → 思磨力提供方参数**）：壳把预装插件装在 installation（不是 profile 依赖）时，
+插件页不会列出本包，该设置分区是唯一入口；npm/profile 安装的部署两端都可用。
+选择任意提供方路由——`llm-pi-ai` 的 `providers` 字典里的每个条目都可以在这里编辑，
 包括目录路由——在五个参数组里进行管理：
 
 - **按模型**——对带显式 `models` 列表的路由，直接编辑所选模型自己的声明：输入模态
@@ -83,7 +86,7 @@ host 仍拒绝的值会把 `settings.mutate` 的报错原样展示。写入路�
 
 **前置要求：** 已安装带 `dsh` CLI 的 DeepSeek Harness，以及 [pnpm](https://pnpm.io)（`dsh plugin` 命令底层调用 pnpm）。这是一个可安装的 **bundle**——由 `dsh` 加载，不是当作库 import。
 
-**兼容性：** 自 v0.3.0 起，配置注册在插件页（`plugins.bundle.config`，按 bundle 名索引），因此需要 plugin manager 声明该槽位的 dsh 构建（dsh 0.2.x）。自 v0.2.5 起，本页面通过设置表单服务（`ctx.configForms`）读取、通过 settings **Remote** 命名空间（`ctx.remote.settings`，写入路径自 v0.2.2 起）写入；早于 0.1.7 的 dsh 构建（其前身 `settingsScope` 客户端 seam 已被移除）不受支持（0.1.2–0.1.6 的 dsh 请用 v0.2.4）。该下限也声明在 `package.json` 中，即对 `@deepseek-ai/dsh-client-ui-settings` 的可选 peer 依赖（`>=0.1.7-rc.1`），使该下限对自 dsh 0.1.7-rc.1 起的 peer 校验门禁可机读：越界的 bundle 会被拒绝，并打印 `dsh plugin allow-version` 的具体解法。早于该门禁的运行时不做任何 peer 校验，因此不会拒绝任何东西：0.1.2–0.1.6 上页面根本加载不出来，而 0.1.7 的 alpha（有 seam、无门禁）照常工作。
+**兼容性：** 自 v0.3.0 起，配置注册在插件页（`plugins.bundle.config`，按 bundle 名索引），因此需要 plugin manager 声明该槽位的 dsh 构建（dsh 0.2.x）；自 v0.3.1 起同一组件额外注册 `settings.section`（设置分区），用于插件页不列出本包的部署（壳的预装拷贝），并声明 `dsh.bundle.listedByDefault: true` 供承认该字段的 plugin manager 默认列出。自 v0.2.5 起，本页面通过设置表单服务（`ctx.configForms`）读取、通过 settings **Remote** 命名空间（`ctx.remote.settings`，写入路径自 v0.2.2 起）写入；早于 0.1.7 的 dsh 构建（其前身 `settingsScope` 客户端 seam 已被移除）不受支持（0.1.2–0.1.6 的 dsh 请用 v0.2.4）。该下限也声明在 `package.json` 中，即对 `@deepseek-ai/dsh-client-ui-settings` 的可选 peer 依赖（`>=0.1.7-rc.1`），使该下限对自 dsh 0.1.7-rc.1 起的 peer 校验门禁可机读：越界的 bundle 会被拒绝，并打印 `dsh plugin allow-version` 的具体解法。早于该门禁的运行时不做任何 peer 校验，因此不会拒绝任何东西：0.1.2–0.1.6 上页面根本加载不出来，而 0.1.7 的 alpha（有 seam、无门禁）照常工作。
 
 ### 从 npm 安装（推荐）
 

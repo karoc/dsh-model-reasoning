@@ -78,4 +78,18 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: injected,
   }, ProviderParamsSection))
+
+  // 2026-11-29：壳把预装插件装在 installation（不是 profile dependency），而
+  // dsh 0.2.x 的 Plugins 页只列 installed/official 的包 ⇒ 本包的详情页（唯一挂载
+  // plugins.bundle.config 的地方）不可达。设置分区不受该过滤影响
+  // （ui-settings-general 直接遍历 settings.section 槽位），所以补一个同组件、
+  // 同 inject 的分区，保证参数页在两种部署里都能打开。等 DSH 的插件页承认
+  // dsh.bundle.listedByDefault: true 后，可删除本分区只保留插件页入口。
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'dsh-model-reasoning',
+    order: 30,
+    label: () => t('nav'),
+    inject: injected,
+  }, ProviderParamsSection))
 }
