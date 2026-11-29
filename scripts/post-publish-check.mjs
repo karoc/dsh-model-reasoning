@@ -41,7 +41,10 @@
  * model-reasoning 0.3.1 were both live shortly after the check gave up). The
  * default now waits up to 10 minutes, prints elapsed time on every progress
  * line, and ends with one decisive result block: CONFIRMED, or PENDING (not a
- * failure) with the exact re-check and re-publish rules.
+ * failure) with the exact re-check and re-publish rules. The version document
+ * is polled every 20 seconds by default (30 probes across the budget): dense
+ * enough to notice a version within 20s, sparse enough not to hammer the
+ * registry — every retry already bypasses the CDN cache with a unique query.
  *
  * Test seams (B7; production defaults unchanged when unset):
  *   DSH_POSTPUBLISH_REGISTRY_BASE, DSH_POSTPUBLISH_ATTEMPTS,
@@ -102,7 +105,7 @@ const WAIT_MINUTES = waitFlagMinutes()
 const WALL_CLOCK_BUDGET_MS = WAIT_MINUTES !== undefined
   ? WAIT_MINUTES * 60_000
   : positiveInt(process.env.DSH_POSTPUBLISH_BUDGET_MS, 10 * 60_000)
-const INTERVAL_MS = positiveInt(process.env.DSH_POSTPUBLISH_INTERVAL_MS, 5000)
+const INTERVAL_MS = positiveInt(process.env.DSH_POSTPUBLISH_INTERVAL_MS, 20_000)
 const ATTEMPTS = positiveInt(process.env.DSH_POSTPUBLISH_ATTEMPTS, Math.max(10, Math.ceil(WALL_CLOCK_BUDGET_MS / INTERVAL_MS)))
 const PROGRESS_EVERY_MS = positiveInt(process.env.DSH_POSTPUBLISH_PROGRESS_MS, 30_000)
 // A tarball 404 right after upload is registry/CDN propagation, not proof the

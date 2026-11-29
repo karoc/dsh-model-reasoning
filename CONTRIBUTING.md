@@ -132,8 +132,11 @@ Open an issue at <https://github.com/karoc/dsh-model-reasoning/issues>.
 - The check now waits **up to 10 minutes** for the registry to serve the new
   version (npm answers 202 Accepted and indexes asynchronously; the old ~60s
   window made successful publishes look ambiguous — 2026-11-29, 0.2.15 and
-  0.3.1 were both live when the check had already given up). `--wait <minutes>`
-  overrides the budget, `DSH_POSTPUBLISH_PROGRESS_MS` controls progress cadence.
+  0.3.1 were both live when the check had already given up). It polls the
+  version document **every 20 seconds** (`DSH_POSTPUBLISH_INTERVAL_MS`): 30
+  probes across the budget, so a version is noticed within 20s without
+  hammering the registry. `--wait <minutes>` overrides the budget,
+  `DSH_POSTPUBLISH_PROGRESS_MS` controls progress cadence.
 - If it ends with `PENDING_PROPAGATION`: the upload was accepted but is not
   served yet. Do **not** re-publish at that point. Re-run
   `npm run verify:publish -- --wait 30` later; if the version is still absent
