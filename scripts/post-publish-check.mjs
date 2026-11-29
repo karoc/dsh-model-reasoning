@@ -35,9 +35,19 @@
  * publishConfig.registry → https://registry.npmjs.org. The effective value and
  * its source are printed.
  *
+ * Wait policy (2026-11-29): npm answers 202 Accepted for a landed upload and
+ * indexes it asynchronously. The old 20x3s ~= 60s window produced "the upload
+ * succeeded but the output cannot say" reports (kanban 0.2.15 and
+ * model-reasoning 0.3.1 were both live shortly after the check gave up). The
+ * default now waits up to 10 minutes, prints elapsed time on every progress
+ * line, and ends with one decisive result block: CONFIRMED, or PENDING (not a
+ * failure) with the exact re-check and re-publish rules.
+ *
  * Test seams (B7; production defaults unchanged when unset):
  *   DSH_POSTPUBLISH_REGISTRY_BASE, DSH_POSTPUBLISH_ATTEMPTS,
- *   DSH_POSTPUBLISH_INTERVAL_MS, DSH_POSTPUBLISH_TARBALL_TIMEOUT_MS.
+ *   DSH_POSTPUBLISH_INTERVAL_MS, DSH_POSTPUBLISH_TARBALL_TIMEOUT_MS,
+ *   DSH_POSTPUBLISH_BUDGET_MS, DSH_POSTPUBLISH_PROGRESS_MS;
+ *   `--wait <minutes>` sets the wall-clock budget directly.
  *
  * Like every lifecycle script, it is skipped by `npm publish --ignore-scripts`.
  */
@@ -74,13 +84,32 @@ function positiveInt(raw, fallback) {
   return Number.isFinite(value) && value > 0 ? value : fallback
 }
 
-const ATTEMPTS = positiveInt(process.env.DSH_POSTPUBLISH_ATTEMPTS, 20)
-const INTERVAL_MS = positiveInt(process.env.DSH_POSTPUBLISH_INTERVAL_MS, 3000)
+/** `--wait <minutes>` overrides the wall-clock budget (default 10 minutes). */
+function waitFlagMinutes() {
+  const index = process.argv.indexOf('--wait')
+  if (index < 0) return undefined
+  const minutes = Number(process.argv[index + 1])
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : undefined
+}
+
+const WAIT_MINUTES = waitFlagMinutes()
+// Hard wall-clock budget for the whole verification. npm answers 202 Accepted
+// and indexes the upload asynchronously: seconds in the normal case, but the
+// measured long tail reaches ~20 minutes (0.4.7 stayed 404 for 20 minutes and
+// was live on a later run; 0.2.15 / 0.3.1 on 2026-11-29 both landed after the
+// old 60s window had already given up). A too-short window produces the
+// "it succeeded but the output cannot say" reports, so the default is minutes.
+const WALL_CLOCK_BUDGET_MS = WAIT_MINUTES !== undefined
+  ? WAIT_MINUTES * 60_000
+  : positiveInt(process.env.DSH_POSTPUBLISH_BUDGET_MS, 10 * 60_000)
+const INTERVAL_MS = positiveInt(process.env.DSH_POSTPUBLISH_INTERVAL_MS, 5000)
+const ATTEMPTS = positiveInt(process.env.DSH_POSTPUBLISH_ATTEMPTS, Math.max(10, Math.ceil(WALL_CLOCK_BUDGET_MS / INTERVAL_MS)))
+const PROGRESS_EVERY_MS = positiveInt(process.env.DSH_POSTPUBLISH_PROGRESS_MS, 30_000)
 // A tarball 404 right after upload is registry/CDN propagation, not proof the
 // upload was dropped: on 2026-10-31, 0.5.0 was visible with `latest` moved while
 // the tarball still answered 404; the same URL served fine minutes later.
-const TARBALL_PROPAGATION_ATTEMPTS = positiveInt(process.env.DSH_POSTPUBLISH_TARBALL_ATTEMPTS, 8)
-const TARBALL_PROPAGATION_INTERVAL_MS = positiveInt(process.env.DSH_POSTPUBLISH_TARBALL_INTERVAL_MS, 5_000)
+const TARBALL_PROPAGATION_ATTEMPTS = positiveInt(process.env.DSH_POSTPUBLISH_TARBALL_ATTEMPTS, 12)
+const TARBALL_PROPAGATION_INTERVAL_MS = positiveInt(process.env.DSH_POSTPUBLISH_TARBALL_INTERVAL_MS, 10_000)
 // Registry 404s are negatively cached (~300 s on npm's CDN). A unique query
 // string is the only reliable cache bypass, so every retry after the first adds
 // `?cb=<nonce>`; a canonical-URL 404 alone never proves absence.
@@ -88,12 +117,11 @@ const NONCE = () => `cb=${randomUUID()}`
 const TAG_ATTEMPTS = Math.min(ATTEMPTS, 10)
 const TARBALL_TIMEOUT_MS = positiveInt(process.env.DSH_POSTPUBLISH_TARBALL_TIMEOUT_MS, 20000)
 const MAX_BUFFER = 8 * 1024 * 1024
-// Hard wall-clock budget for the whole verification: propagation polling must
-// never park `npm publish` for half an hour on a slow/unreachable registry.
-const WALL_CLOCK_BUDGET_MS = positiveInt(process.env.DSH_POSTPUBLISH_BUDGET_MS, 3 * 60_000)
 const STARTED_AT = Date.now()
 const elapsedMs = () => Date.now() - STARTED_AT
 const overBudget = () => elapsedMs() > WALL_CLOCK_BUDGET_MS
+/** Human duration for progress lines and the final result block. */
+const fmtDuration = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m${Math.round((ms % 60_000) / 1000)}s` : `${Math.round(ms / 1000)}s`)
 const STRICT = process.argv.includes('--strict')
 // Lifecycle-hook mode: npm forwards `postpublish`'s exit code and suppresses the
 // `+ pkg@ver` success line when it is nonzero, so a landed upload could look
@@ -144,6 +172,7 @@ console.log(`post-publish-check: registry ${redactUrl(registry.base)} (source: $
 if (registry.source === 'DSH_POSTPUBLISH_REGISTRY_BASE' || registry.source === 'npm_config_registry') {
   console.log(`post-publish-check: ⚠️  not the default registry — verifying against an override`)
 }
+console.log('post-publish-check: waiting up to ' + fmtDuration(WALL_CLOCK_BUDGET_MS) + ' for the registry to serve ' + name + '@' + version + ' (override: --wait <minutes> or DSH_POSTPUBLISH_BUDGET_MS)')
 
 /**
  * The proxy npm itself would use, as an environment overlay for CHILD transports.
@@ -306,10 +335,13 @@ async function probeTarballPresence(url, timeoutMs = 10000) {
 let visible = false
 let sawVersionAbsent = false
 let versionDoc
+let lastProgressAt = 0
 for (let attempt = 0; attempt <= ATTEMPTS && !visible && !overBudget(); attempt += 1) {
   if (attempt > 0) {
-    if (attempt === 1 || attempt % 10 === 0 || attempt === ATTEMPTS) {
-      console.log(`   (version not visible yet — registry index catching up; retry ${attempt}/${ATTEMPTS})`)
+    const now = Date.now()
+    if (attempt === 1 || now - lastProgressAt >= PROGRESS_EVERY_MS) {
+      lastProgressAt = now
+      console.log('   (version not visible yet — ' + fmtDuration(elapsedMs()) + ' elapsed of ' + fmtDuration(WALL_CLOCK_BUDGET_MS) + ' budget; retry ' + attempt + '/' + ATTEMPTS + ')')
     }
     await sleep(INTERVAL_MS)
   }
@@ -604,7 +636,7 @@ if (visible) {
     let download = await obtainTarball(tarballUrl)
     for (let attempt = 1; attempt <= TARBALL_PROPAGATION_ATTEMPTS && !overBudget()
       && download.kind === 'http' && (download.status === 404 || download.status === 410); attempt += 1) {
-      console.log(`   (tarball not served yet — registry/CDN propagation; retry ${attempt}/${TARBALL_PROPAGATION_ATTEMPTS})`)
+      console.log('   (tarball not served yet — registry/CDN propagation; ' + fmtDuration(elapsedMs()) + ' elapsed; retry ' + attempt + '/' + TARBALL_PROPAGATION_ATTEMPTS + ')')
       await sleep(TARBALL_PROPAGATION_INTERVAL_MS)
       download = await obtainTarball(`${tarballUrl}?${NONCE()}`)
     }
@@ -701,10 +733,28 @@ if (problems.length > 0) {
 }
 
 if (warnings.length > 0) {
-  console.log('\n⚠️  post-publish-check passed with warnings (none of these fail an uploaded release):')
-  for (const warning of warnings) console.log(`   - ${warning}`)
-  console.log(`\n   Re-run to complete the checks once the index catches up:`)
-  console.log(`   node ${join('scripts', 'post-publish-check.mjs')}`)
+  const pending = verdict === 'PENDING_PROPAGATION'
+  console.log('')
+  if (pending) {
+    console.log('⚠️  PENDING — NOT A PUBLISH FAILURE (upload accepted, registry not serving it yet)')
+    console.log('   checked for ' + fmtDuration(elapsedMs()) + ' (budget ' + fmtDuration(WALL_CLOCK_BUDGET_MS) + ')')
+  } else {
+    console.log('⚠️  post-publish-check finished with warnings')
+  }
+  for (const warning of warnings) console.log('   - ' + warning)
+  if (pending) {
+    console.log('')
+    console.log('   Re-run to complete the checks once the index catches up.')
+    console.log('   npm accepted the upload (HTTP 202) but the registry has not served this version yet.')
+    console.log('   Do NOT re-publish now. Re-check later (waits up to 30 minutes):')
+    console.log('     node ' + join('scripts', 'post-publish-check.mjs') + ' --wait 30')
+    console.log('   If it is still absent after several hours, run `npm publish` again: a duplicate')
+    console.log('   upload fails with EPUBLISHCONFLICT, which proves the first one landed.')
+  } else {
+    console.log('')
+    console.log('   Re-run to complete the remaining advisory checks:')
+    console.log('     node ' + join('scripts', 'post-publish-check.mjs'))
+  }
   // --strict is for CI: PENDING_PROPAGATION is not a green state for a gate.
   process.exit(STRICT ? 3 : 0)
 }
